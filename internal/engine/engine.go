@@ -264,10 +264,14 @@ func (i *instance) ruleID(r adapter.Rule) (string, bool) {
 
 func (i *instance) start() error { return i.box.Start() }
 
+// close cancels the instance's context before closing the box: sing-box
+// closes endpoints while their connections are still open, and a dial that
+// is still trying addresses on a dead tunnel would start its next attempt on
+// the closing tunnel and hold the close for a full connect timeout (~2 min).
 func (i *instance) close() {
 	close(i.stop)
-	_ = i.box.Close()
 	i.cancel()
+	_ = i.box.Close()
 }
 
 // writeFiles writes rule-set files whose content changed. With a running

@@ -17,9 +17,14 @@ import (
 // its answers.
 const BlockedHost = "blocked.test"
 
+// ManyHost resolves, over the stack's DNS over HTTPS, to several addresses
+// that only a tunnel reaches, like a large site: a dial that fails on one
+// address goes on to the next.
+const ManyHost = "many.test"
+
 // startDoH serves DNS over HTTPS on loopback with a certificate from ca.
-// It answers BlockedHost and nothing else (NXDOMAIN), so a name that
-// resolves anyway was looked up elsewhere.
+// It answers BlockedHost and ManyHost and nothing else (NXDOMAIN), so a
+// name that resolves anyway was looked up elsewhere.
 func (s *Stack) startDoH(ca string, caKey *ecdsa.PrivateKey) error {
 	cert, key := newLeaf(ca, caKey, "doh", x509.ExtKeyUsageServerAuth, net.IPv4(127, 0, 0, 1))
 	pair, err := tls.X509KeyPair([]byte(cert), []byte(key))
@@ -50,13 +55,22 @@ func serveDoH(w http.ResponseWriter, r *http.Request) {
 		Header:    dnsmessage.Header{ID: q.ID, Response: true, RecursionAvailable: true, RCode: dnsmessage.RCodeNameError},
 		Questions: q.Questions,
 	}
-	if strings.EqualFold(strings.TrimSuffix(question.Name.String(), "."), BlockedHost) {
+	var addrs [][4]byte
+	switch strings.ToLower(strings.TrimSuffix(question.Name.String(), ".")) {
+	case BlockedHost:
+		addrs = [][4]byte{{127, 0, 0, 1}}
+	case ManyHost:
+		addrs = [][4]byte{{198, 18, 0, 10}, {198, 18, 0, 11}, {198, 18, 0, 12}}
+	}
+	if addrs != nil {
 		resp.RCode = dnsmessage.RCodeSuccess
 		if question.Type == dnsmessage.TypeA {
-			resp.Answers = []dnsmessage.Resource{{
-				Header: dnsmessage.ResourceHeader{Name: question.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
-				Body:   &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}},
-			}}
+			for _, a := range addrs {
+				resp.Answers = append(resp.Answers, dnsmessage.Resource{
+					Header: dnsmessage.ResourceHeader{Name: question.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+					Body:   &dnsmessage.AResource{A: a},
+				})
+			}
 		}
 	}
 	out, err := resp.Pack()
