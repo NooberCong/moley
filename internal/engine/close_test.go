@@ -82,6 +82,56 @@ func TestDisconnectFromDeadTunnel(t *testing.T) {
 	}
 }
 
+// TestWokeReconnects: after the machine wakes, the OpenVPN session starts
+// over without waiting for its keepalive to time out, and works again.
+func TestWokeReconnects(t *testing.T) {
+	stack, err := teststack.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stack.Close()
+	e, err := engine.New(t.TempDir(), "s3cret-s3cret-s3cret-s3cret-0000", engine.NewLogs(testWriter{t}, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	res, err := importer.Parse("work.ovpn", []byte(stack.OVPN))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := res.Profiles[0]
+	p.ID = "sq1"
+	cfg := model.Config{
+		DefaultExit: "sq1", Profiles: []model.Profile{p},
+		Settings: model.Settings{ProxyPort: freePort(t), HealthURL: stack.HealthURL(), IPURL: stack.PublicTraceURL(), DirectDNS: model.DirectDNSSystem},
+	}
+	if _, err := e.Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	before, err := e.WaitConnected(ctx, "sq1")
+	if err != nil || before.Since == nil {
+		t.Fatalf("openvpn: %v (%+v)", err, before)
+	}
+
+	e.Woke()
+	for {
+		st := e.State("sq1")
+		if st.State == "connected" && st.Since != nil && st.Since.After(*before.Since) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no new session after waking: %+v (first connected %v)", st, before.Since)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if info, err := e.Test(ctx, "sq1"); err != nil || !info.OK || info.IP != teststack.IPOpenVPN {
+		t.Fatalf("tunnel after waking: %+v %v", info, err)
+	}
+}
+
 // udpRelay forwards UDP between its port (returned) and the local port to,
 // until dead is set; then it drops everything, like a server that vanished.
 func udpRelay(t *testing.T, to int, dead *atomic.Bool) int {

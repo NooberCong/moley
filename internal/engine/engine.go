@@ -40,6 +40,7 @@ type Engine struct {
 	out    *compile.Output
 	inst   *instance
 	closed bool
+	done   chan struct{} // closed by Close
 }
 
 // instance is one running sing-box box plus the indexes we need to read it.
@@ -58,10 +59,13 @@ func New(dir, secret string, logs *Logs) (*Engine, error) {
 	if err := os.MkdirAll(rules, 0o700); err != nil {
 		return nil, err
 	}
-	return &Engine{
+	e := &Engine{
 		env:  compile.Env{RulesDir: rules, CacheFile: filepath.Join(dir, "cache.db"), Secret: secret, LogOutput: os.DevNull},
 		logs: logs,
-	}, nil
+		done: make(chan struct{}),
+	}
+	go e.watchWake()
+	return e, nil
 }
 
 // TrustCAs adds PEM certificates to the ones the core trusts, from the next
@@ -204,6 +208,9 @@ func (e *Engine) Check(cfg model.Config) error {
 func (e *Engine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if !e.closed {
+		close(e.done)
+	}
 	e.closed = true
 	if e.inst != nil {
 		e.inst.close()
