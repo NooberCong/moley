@@ -132,6 +132,136 @@ func TestWokeReconnects(t *testing.T) {
 	}
 }
 
+// TestWokeWhileRetrying: the network was gone long enough for the OpenVPN
+// client to wait long between attempts. Once it is back, waking reconnects
+// right away instead of after that wait.
+func TestWokeWhileRetrying(t *testing.T) {
+	stack, err := teststack.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stack.Close()
+	relay := newGateRelay(t, stack.OpenVPNPort)
+	remote := func(port int) string { return fmt.Sprintf("remote 127.0.0.1 %d", port) }
+	ovpn := strings.Replace(stack.OVPN, remote(stack.OpenVPNPort), remote(relay.port), 1)
+
+	e, err := engine.New(t.TempDir(), "s3cret-s3cret-s3cret-s3cret-0000", engine.NewLogs(testWriter{t}, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	res, err := importer.Parse("work.ovpn", []byte(ovpn))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := res.Profiles[0]
+	p.ID = "sq1"
+	cfg := model.Config{
+		DefaultExit: "sq1", Profiles: []model.Profile{p},
+		Settings: model.Settings{ProxyPort: freePort(t), HealthURL: stack.HealthURL(), IPURL: stack.PublicTraceURL(), DirectDNS: model.DirectDNSSystem},
+	}
+	if _, err := e.Apply(cfg); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if st, err := e.WaitConnected(ctx, "sq1"); err != nil {
+		t.Fatalf("openvpn: %v (%+v)", err, st)
+	}
+
+	relay.close()
+	e.Woke() // the session starts over and keeps failing
+	time.Sleep(16 * time.Second)
+	if st := e.State("sq1"); st.State == "connected" {
+		t.Fatalf("connected with the server gone: %+v", st)
+	}
+
+	relay.open()
+	start := time.Now()
+	e.Woke()
+	if st, err := e.WaitConnected(ctx, "sq1"); err != nil {
+		t.Fatalf("after waking: %v (%+v)", err, st)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("reconnecting after waking took %v", took.Round(time.Millisecond))
+	}
+	if info, err := e.Test(ctx, "sq1"); err != nil || !info.OK || info.IP != teststack.IPOpenVPN {
+		t.Fatalf("tunnel after waking: %+v %v", info, err)
+	}
+}
+
+// gateRelay forwards UDP from a fixed port to a local one. Closed, the port
+// refuses packets, like a network that is gone: each attempt fails at once.
+type gateRelay struct {
+	t    *testing.T
+	to   int
+	port int
+	mu   sync.Mutex
+	ln   *net.UDPConn
+	ups  []*net.UDPConn
+}
+
+func newGateRelay(t *testing.T, to int) *gateRelay {
+	r := &gateRelay{t: t, to: to}
+	r.open()
+	t.Cleanup(r.close)
+	return r
+}
+
+func (r *gateRelay) open() {
+	ln, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: r.port})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.mu.Lock()
+	r.ln, r.port = ln, ln.LocalAddr().(*net.UDPAddr).Port
+	r.mu.Unlock()
+	go func() {
+		ups := map[string]*net.UDPConn{}
+		buf := make([]byte, 65535)
+		for {
+			n, from, err := ln.ReadFromUDP(buf)
+			if err != nil {
+				return
+			}
+			up := ups[from.String()]
+			if up == nil {
+				if up, err = net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: r.to}); err != nil {
+					continue
+				}
+				ups[from.String()] = up
+				r.mu.Lock()
+				r.ups = append(r.ups, up)
+				r.mu.Unlock()
+				go func() {
+					back := make([]byte, 65535)
+					for {
+						n, err := up.Read(back)
+						if err != nil {
+							return
+						}
+						ln.WriteToUDP(back[:n], from)
+					}
+				}()
+			}
+			up.Write(buf[:n])
+		}
+	}()
+}
+
+func (r *gateRelay) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ln != nil {
+		r.ln.Close()
+		r.ln = nil
+	}
+	for _, up := range r.ups {
+		up.Close()
+	}
+	r.ups = nil
+}
+
 // udpRelay forwards UDP between its port (returned) and the local port to,
 // until dead is set; then it drops everything, like a server that vanished.
 func udpRelay(t *testing.T, to int, dead *atomic.Bool) int {

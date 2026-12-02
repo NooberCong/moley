@@ -128,6 +128,24 @@ func (e *Engine) apply(cfg model.Config) (ApplyResult, error) {
 		e.applySelections()
 		return ApplyResult{}, nil
 	}
+	return e.swap(cfg, out)
+}
+
+// restart builds the running config's instance afresh, as Apply does when
+// the config changed: every tunnel starts over with no retry wait carried
+// over. It does nothing if inst is no longer the running instance.
+func (e *Engine) restart(inst *instance) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed || e.inst == nil || e.inst != inst {
+		return nil
+	}
+	_, err := e.swap(e.cfg, e.out)
+	return err
+}
+
+// swap replaces the running instance with one built from out, with e.mu held.
+func (e *Engine) swap(cfg model.Config, out *compile.Output) (ApplyResult, error) {
 	// sing-box reads local rule-sets when the instance is created, so the
 	// files go first; on failure the previous ones are put back.
 	e.writeFiles(out.Files, nil)
