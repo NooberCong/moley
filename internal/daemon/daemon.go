@@ -24,7 +24,7 @@ import (
 	"moley/internal/rpc"
 )
 
-const Version = "0.3.0"
+const Version = "0.3.1"
 
 type Daemon struct {
 	dir    string
