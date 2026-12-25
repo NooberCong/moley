@@ -193,7 +193,7 @@ func cmdServiceInstall(c *call) error {
 	if user, err := platform.CurrentUser(); err == nil {
 		allow = []string{user}
 	} else {
-		note = "to control Moley as yourself: sudo usermod -aG moley $USER, then sign in again"
+		note = "to control Moley as yourself: sudo usermod -aG moley $USER"
 	}
 	// A per-user daemon would hold the control pipe and proxy port.
 	if err := c.stopUserDaemon(); err != nil {
@@ -250,7 +250,7 @@ func (c *call) stopUserDaemon() error {
 // migrate copies the per-user daemon's state to the service, unless the
 // service already has its own. Secrets are resealed for the machine.
 func migrate() (bool, error) {
-	from, err := platform.InstallerUserDataDir()
+	from, sealer, err := platform.InstallerUserState()
 	if err != nil {
 		return false, err
 	}
@@ -258,7 +258,7 @@ func migrate() (bool, error) {
 	if fileExists(filepath.Join(to, "moley.json")) || !fileExists(filepath.Join(from, "moley.json")) {
 		return false, nil
 	}
-	cfg, err := model.Load(filepath.Join(from, "moley.json"), platform.Sealer{})
+	cfg, err := model.Load(filepath.Join(from, "moley.json"), sealer)
 	if err != nil {
 		return false, err
 	}

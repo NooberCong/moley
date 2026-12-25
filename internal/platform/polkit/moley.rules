@@ -1,0 +1,22 @@
+// The Moley service runs as its own user, not root. While its network adapter
+// is up, it tells systemd-resolved to look names up through it.
+polkit.addRule(function (action, subject) {
+  var resolved = "org.freedesktop.resolve1.";
+  var allowed = ["set-dns-servers", "set-domains", "set-default-route", "revert"];
+  if (subject.user == "moley" && action.id.indexOf(resolved) == 0 &&
+      allowed.indexOf(action.id.substring(resolved.length)) >= 0) {
+    return polkit.Result.YES;
+  }
+});
+
+// Members of the moley group control Moley, so they may start and stop it. The
+// group is looked up now: isInGroup goes by the groups a program got when its
+// user signed in, which may be from before they joined.
+polkit.addRule(function (action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" &&
+      action.lookup("unit") == "moley.service" &&
+      ["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0 &&
+      polkit.spawn(["id", "-nG", subject.user]).trim().split(" ").indexOf("moley") >= 0) {
+    return polkit.Result.YES;
+  }
+});

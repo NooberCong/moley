@@ -11,6 +11,9 @@ import (
 // administrators).
 type Sealer struct{ Machine bool }
 
+// NewSealer returns the sealer for this process's state.
+func NewSealer() Sealer { return Sealer{Machine: system} }
+
 func (s Sealer) Seal(b []byte) ([]byte, error) {
 	flags := uint32(windows.CRYPTPROTECT_UI_FORBIDDEN)
 	if s.Machine {

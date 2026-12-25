@@ -128,7 +128,11 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 			}
 			return err
 		}
-		go rpc.Serve(ctx, c, platform.Peer(c), d.handle)
+		handle := d.handle
+		if !platform.Admitted(c) {
+			handle = refuse
+		}
+		go rpc.Serve(ctx, c, platform.Peer(c), handle)
 	}
 }
 
@@ -139,6 +143,12 @@ func (d *Daemon) handle(ctx context.Context, peer any, method string, params jso
 	}
 	caller, _ := peer.(platform.Caller)
 	return m.call(ctx, d, caller, params)
+}
+
+// refuse answers a client that may not control the service.
+func refuse(context.Context, any, string, json.RawMessage) (any, error) {
+	return nil, rpc.Errorf("not_allowed", "join the moley group: sudo usermod -aG moley $USER",
+		"only root and members of the moley group may control Moley")
 }
 
 // mutate runs fn on a copy of the config. If fn and validation succeed,

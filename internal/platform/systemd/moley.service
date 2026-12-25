@@ -8,8 +8,12 @@ Type=simple
 User=moley
 Group=moley
 ExecStart=@EXE@ service --system
+# However it ended: an "on" kill switch lifts, a persistent one holds.
+ExecStopPost=@EXE@ service restore-block
 Restart=on-failure
 RestartSec=2
+# A tunnel stuck closing doesn't hold up a stop or an upgrade.
+TimeoutStopSec=10
 # TUN, routes and the kill switch's nftables table; reading other users'
 # sockets so process rules can name programs.
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
@@ -18,7 +22,8 @@ NoNewPrivileges=yes
 StateDirectory=moley
 StateDirectoryMode=0700
 RuntimeDirectory=moley
-RuntimeDirectoryMode=0750
+# Anyone can reach the control socket; Moley admits root and the moley group.
+RuntimeDirectoryMode=0755
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes

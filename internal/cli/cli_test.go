@@ -178,6 +178,8 @@ func TestCLI(t *testing.T) {
 	})
 
 	t.Run("rules show auto", func(t *testing.T) {
+		// Changing the DNS setting rebuilt the engine; let the tunnel come back.
+		run(t, "wait", "--connected", "sq1", "--timeout", "20s").code(t, cli.ExitOK)
 		out := run(t, "rules", "show", "auto-sq1", "--json").json(t)
 		learned, _ := out["learned"].(map[string]any)
 		if out["live"] != true || !strings.Contains(fmt.Sprint(learned["domain_suffix"]), teststack.SearchDomain) {

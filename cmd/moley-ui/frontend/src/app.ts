@@ -1115,7 +1115,7 @@ function ruleSheet(): Node[] {
   // keywords, ports…) stay as they were.
   const { domain_suffix, ip_cidr, process_name, process_path, ...kept } = old?.match ?? {};
   const name = h("input", { type: "text", placeholder: "Optional", maxlength: "64", spellcheck: "false", value: old?.name ?? "" });
-  const entries = h("textarea", { placeholder: "netflix.com\n10.20.0.0/16\nslack.exe", spellcheck: "false" });
+  const entries = h("textarea", { placeholder: `netflix.com\n10.20.0.0/16\n${navigator.userAgent.includes("Windows") ? "slack.exe" : "slack"}`, spellcheck: "false" });
   entries.value = [...domain_suffix ?? [], ...ip_cidr ?? [], ...process_name ?? [], ...process_path ?? []].join("\n");
   const exit = choice("Route through", (state.status?.exits ?? []).map((id) => {
     const x = state.exits.find((e) => e.id === id) ?? { id, kind: "builtin" as const };

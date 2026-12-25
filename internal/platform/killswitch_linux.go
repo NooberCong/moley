@@ -40,17 +40,18 @@ var killSwitch struct {
 	mode string
 }
 
-// SetKillSwitch loads an nftables table that drops output that doesn't
-// leave through Moley: everything but this daemon's own sockets, loopback,
-// the local network, DHCP, NDP and iface. "on" holds while the daemon runs; "persistent" is
-// restored at boot by moley-killswitch.service until turned off.
+// SetKillSwitch loads an nftables table that drops what doesn't leave through
+// Moley, from this machine and from the containers and VMs it forwards for:
+// everything but this daemon's own sockets, loopback, the local network, DHCP,
+// NDP and iface. "on" holds while the daemon runs; "persistent" is restored at
+// boot by moley-killswitch.service until turned off.
 func SetKillSwitch(mode, iface string) error {
 	killSwitch.Lock()
 	defer killSwitch.Unlock()
 	marker := persistentMarker()
 	switch mode {
 	case "off":
-		if err := nft("table inet moley\ndelete table inet moley\n"); err != nil {
+		if err := nft(liftKillSwitch); err != nil {
 			return err
 		}
 		killSwitch.mode = mode
@@ -78,38 +79,47 @@ func ReleaseKillSwitch() {
 	defer killSwitch.Unlock()
 	switch killSwitch.mode {
 	case "on":
-		_ = nft("table inet moley\ndelete table inet moley\n")
+		_ = nft(liftKillSwitch)
 	case "persistent":
 		_ = nft(killSwitchRules("", -1))
 	}
 }
 
-// RestoreKillSwitch loads the persistent block at boot if it is on. It
-// runs before the network comes up (moley-killswitch.service).
+// RestoreKillSwitch sets the block to what it is while Moley isn't running: a
+// persistent one holds, an "on" one lifts. It runs at boot, before the network
+// comes up (moley-killswitch.service), and after the daemon ended, however it
+// did (moley.service): one that was killed couldn't lift its own.
 func RestoreKillSwitch() (bool, error) {
 	if _, err := os.Stat(persistentMarker()); err != nil {
-		return false, nil
+		return false, nft(liftKillSwitch)
 	}
 	return true, nft(killSwitchRules("", -1))
 }
+
+// liftKillSwitch removes the table, whether or not there is one.
+const liftKillSwitch = "table inet moley\ndelete table inet moley\n"
 
 // killSwitchRules renders the table. Without an interface and uid it is
 // the block that holds while the daemon is stopped.
 func killSwitchRules(iface string, uid int) string {
 	var b strings.Builder
-	b.WriteString("table inet moley\ndelete table inet moley\ntable inet moley {\n")
-	b.WriteString("  chain output {\n    type filter hook output priority filter; policy drop;\n")
-	b.WriteString("    oifname \"lo\" accept\n")
+	b.WriteString(liftKillSwitch + "table inet moley {\n")
+	// What may leave for anyone. The local network stays reachable (the
+	// router, printers); Moley routes private addresses direct too.
+	b.WriteString("  chain permitted {\n")
 	if iface != "" {
 		fmt.Fprintf(&b, "    oifname %q accept\n", iface)
 	}
+	b.WriteString("    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept\n")
+	b.WriteString("    ip6 daddr { fc00::/7, fe80::/10 } accept\n")
+	b.WriteString("  }\n")
+	b.WriteString("  chain forward {\n    type filter hook forward priority filter; policy drop;\n")
+	b.WriteString("    jump permitted\n  }\n")
+	b.WriteString("  chain output {\n    type filter hook output priority filter; policy drop;\n")
+	b.WriteString("    oifname \"lo\" accept\n    jump permitted\n")
 	if uid >= 0 {
 		fmt.Fprintf(&b, "    meta skuid %d accept\n", uid) // the daemon's sockets carry the tunnels
 	}
-	// The local network stays reachable (the router, printers); Moley
-	// routes private addresses direct too.
-	b.WriteString("    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept\n")
-	b.WriteString("    ip6 daddr { fc00::/7, fe80::/10 } accept\n")
 	b.WriteString("    udp sport 68 udp dport 67 accept\n")
 	b.WriteString("    udp sport 546 udp dport 547 accept\n")
 	b.WriteString("    icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept\n")

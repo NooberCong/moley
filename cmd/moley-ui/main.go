@@ -89,7 +89,7 @@ type ui struct {
 	last     map[string]json.RawMessage // latest data per event
 	offline  string                     // why the daemon can't be reached
 	tray0    trayState                  // what the tray shows now
-	started  bool                       // tried starting the daemon once
+	started  bool                       // the daemon ran, or was started once
 	vpn      vpn                        // the VPN in use, for notifications
 	vpnKnown bool                       // vpn has been set from a status
 }
@@ -133,6 +133,7 @@ func (u *ui) onEvent(event string, data json.RawMessage) {
 	u.mu.Lock()
 	u.last[event] = data
 	u.offline = ""
+	u.started = true
 	u.mu.Unlock()
 	u.app.Event.Emit(event, data)
 	if event == "status" { // the tray follows the status alone

@@ -12,18 +12,24 @@ mkdir -p "$OUT/units"
 (cd cmd/moley-ui/frontend && npm ci --silent && npm run build --silent)
 
 docker build -q -t moley-linux-build - >/dev/null <<'DOCKER'
-FROM golang:1.27.4-trixie
-RUN apt-get update && apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev file desktop-file-utils \
+# The oldest system the tray app supports (it needs GTK 4.10): built against its
+# libraries, it runs there and on anything newer.
+FROM ubuntu:24.04
+COPY --from=golang:1.27.4 /usr/local/go /usr/local/go
+ENV PATH=/root/go/bin:/usr/local/go/bin:$PATH
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev pkg-config libgtk-4-dev libwebkitgtk-6.0-dev file desktop-file-utils \
     && rm -rf /var/lib/apt/lists/*
 RUN go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.44.1
 RUN curl -fsSL -o /usr/local/bin/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage \
     && chmod +x /usr/local/bin/appimagetool
 DOCKER
 
-id=$(docker create -e VERSION="$VERSION" -e APPIMAGE_EXTRACT_AND_RUN=1 -w /src moley-linux-build bash -euc '
+# The volumes keep Go's caches, so only the first build is slow.
+id=$(docker create -e VERSION="$VERSION" -e APPIMAGE_EXTRACT_AND_RUN=1 -w /src \
+  -v moley-go-build:/root/.cache/go-build -v moley-go-mod:/root/go/pkg/mod moley-linux-build bash -euc '
   export GOFLAGS=-buildvcs=false CGO_CFLAGS="-O2 -w"
   mkdir -p dist/linux/units
-  go build -tags with_gvisor,with_quic,with_wireguard,with_openvpn,with_utls -trimpath -ldflags "-s -w" -o dist/linux/moley ./cmd/moley
+  CGO_ENABLED=0 go build -tags with_gvisor,with_quic,with_wireguard,with_openvpn,with_utls -trimpath -ldflags "-s -w" -o dist/linux/moley ./cmd/moley
   (cd cmd/moley-ui && go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o ../../dist/linux/moley-ui .)
   for u in moley.service moley-killswitch.service; do
     sed "s#@EXE@#/usr/bin/moley#" internal/platform/systemd/$u > dist/linux/units/$u

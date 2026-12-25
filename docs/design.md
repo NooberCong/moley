@@ -82,8 +82,9 @@ a browser extension acts as the per-site remote control.
 
 The user's state is one file, `moley.json` (in `%ProgramData%\Moley` for the service, or
 `%LocalAppData%` per user), written atomically. Secrets in it (keys, passwords) are
-encrypted with DPAPI on Windows. (Phase 1 on Unix: a 0600 file; keychain/libsecret
-sealing later.)
+encrypted with DPAPI on Windows. On Unix they are encrypted (AES-256-GCM) with a random
+key in a file of its own, `/etc/moley/seal.key` for the service or
+`~/.local/share/moley/seal.key` per user, so a copy of the config gives none away.
 
 ```jsonc
 {
@@ -418,10 +419,11 @@ Every parser has table tests plus Go fuzz tests, because the link formats are in
 **Linux**
 - The daemon is a systemd unit running as a dedicated user with
   `AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE`. Its socket is
-  `/run/moley/moley.sock`, group `moley`. Proxy-only mode can also run as a systemd
+  `/run/moley/moley.sock`, for root and the `moley` group (§18). Proxy-only mode can also run as a systemd
   `--user` unit with no capabilities.
 - TUN uses the same sing-box `auto_route` and `strict_route` (policy routing via
-  nftables). The kill switch is one nftables table owned by the daemon, with the same
+  nftables), but the `gvisor` stack: with `mixed`, the kernel accepts each TCP connection
+  as an incoming one, which a firewall like ufw or firewalld drops. The kill switch is one nftables table owned by the daemon, with the same
   permit list as on Windows. `on` deletes the table when the daemon exits; `persistent`
   is a boot-time unit that loads a block-all table.
 
@@ -567,11 +569,18 @@ Where the code settled details the design left open, or changed them:
 - **Service.** `moley service install` registers `moley service --system --allow <SID>`
   (Windows: LocalSystem, automatic, restart on failure, an unrestricted service SID that
   the WFP filters match; the allowed user may start and stop it) or the systemd units
-  (`internal/platform/systemd/`, user `moley` with ambient `CAP_NET_ADMIN` and friends,
-  socket `/run/moley/moley.sock` for the `moley` group). It stops a per-user daemon and
+  (`internal/platform/systemd/`, user `moley` with ambient `CAP_NET_ADMIN` and friends).
+  On Linux anyone can open the socket, `/run/moley/moley.sock`, and the service admits root
+  and members of the `moley` group by the caller's uid (`SO_PEERCRED`): joining the group
+  counts at once, where file permissions would need a new sign-in. It stops a per-user daemon and
   moves its config over, resealing secrets with machine DPAPI in `%ProgramData%\Moley`
   (SYSTEM and Administrators only). Clients verify the pipe by its owner (this user,
   SYSTEM or Administrators): a user can't open a SYSTEM process's token.
+- **polkit** (`internal/platform/polkit/moley.rules`). The service isn't root, so it needs
+  leave to point systemd-resolved at the adapter; without it, on Ubuntu or Fedora, programs
+  never get FakeIP or the work VPN's names. (sing-tun runs `resolvectl` and ignores its
+  errors, so nothing says so.) The same file lets the `moley` group start and stop the
+  service. It needs polkit 0.106 or later, the first with rule files like this.
 - **System mode** (`mode.set {tun}`) adds a `tun` inbound (`moley`, `auto_route`,
   `strict_route`), a sniff and a `hijack-dns` rule first, and FakeIP for A/AAAA except
   local names and names routed direct (198.18.0.0/15 and 2001:2::/48, both public space so
@@ -587,9 +596,11 @@ Where the code settled details the design left open, or changed them:
   survives the daemon and reboots; when Moley runs, its dynamic permits go into that
   layer's sublayer. A new session is installed before the old one closes, and the filters
   are reapplied after every rebuild (the adapter is recreated). Linux: one nftables table
-  (`inet moley`), output only, permitting loopback, the LAN, DHCP, NDP, the TUN interface
-  and the daemon's uid; `persistent` leaves the block in place on exit and
-  `moley-killswitch.service` restores it at boot. Lifting goes before the engine change,
+  (`inet moley`) on output, permitting loopback, the LAN, DHCP, NDP, the TUN interface
+  and the daemon's uid, and on forwarded traffic (containers, VMs), permitting the LAN and
+  the TUN interface; `persistent` leaves the block in place on exit and
+  `moley-killswitch.service` restores it at boot. The unit's `ExecStopPost` lifts an "on"
+  block that a killed daemon left behind. Lifting goes before the engine change,
   setting after, with rollback on failure.
 - **Events.** `events.subscribe` streams `status` and `traffic` (and `conns` when asked)
   when they change, checked each second and right after a config change; nothing is
@@ -603,7 +614,8 @@ Where the code settled details the design left open, or changed them:
   is Ed25519-signed over its SHA-256 and the public key is built in. Windows runs the
   downloaded installer (`/S /launch`), which also updates the service; AppImages swap
   themselves; `.deb`/`.rpm` update through the package manager.
-- **Testing.** `test/linux/run.sh` (36 checks: install, migration, TUN, FakeIP, the kill
-  switch on and persistent, uninstall) and `test/linux/package.sh` (the .deb and the tray
+- **Testing.** `test/linux/run.sh` (install, migration, upgrade, access, TUN, FakeIP,
+  names through systemd-resolved, forwarded traffic, the kill switch on and persistent,
+  uninstall) and `test/linux/package.sh` (the .deb and the tray
   on a virtual display) run in a systemd container; `test/windows/system.ps1` checks TUN,
   FakeIP and the WFP kill switch elevated on Windows.

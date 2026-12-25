@@ -1,0 +1,11 @@
+# Ubuntu 23.10 and later let only programs with a profile create user
+# namespaces, which the web view (WebKitGTK) needs for its sandbox: without
+# this, the tray app stops when its window opens. It restricts nothing.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile moley-ui /usr/bin/moley-ui flags=(unconfined) {
+  userns,
+
+  include if exists <local/moley-ui>
+}

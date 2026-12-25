@@ -60,7 +60,7 @@ func init() {
 		{"service", "[--debug] [--system --allow SID]", "Run the daemon in the foreground. --system runs it as the privileged service (what `service install` registers).", "moley service", cmdService},
 		{"service install", "", "Install the privileged service for system mode and the kill switch, moving your config to it. Administrator terminal on Windows, sudo on Linux.", "moley service install", cmdServiceInstall},
 		{"service uninstall", "--yes", "Remove the service and lift a persistent kill switch. Your per-user daemon (`moley start`) keeps working.", "moley service uninstall --yes", cmdServiceUninstall},
-		{"service restore-block", "", "Load the persistent kill switch at boot (Linux; run by moley-killswitch.service).", "moley service restore-block", cmdServiceRestoreBlock},
+		{"service restore-block", "", "Set the kill switch to what it is while Moley isn't running: a persistent one blocks, any other lifts (Linux; run by the systemd units).", "moley service restore-block", cmdServiceRestoreBlock},
 		{"start", "", "Start the daemon (the service, if installed) and wait until it answers.", "moley start", cmdStart},
 		{"stop", "", "Stop the daemon.", "moley stop", cmdStop},
 		{"browser install", "", "Register the browser extension's native host (Chrome, Edge, Brave, Chromium) for this user.", "moley browser install", cmdBrowserInstall},

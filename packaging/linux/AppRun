@@ -4,4 +4,10 @@
 # service.
 HERE=$(dirname "$(readlink -f "$0")")
 export PATH="$HERE/usr/bin:$PATH"
+# Ubuntu denies the web view's sandbox to programs without an AppArmor profile,
+# and the app then stops when its window opens. An AppImage can't install one
+# (the .deb does). The window only ever loads Moley's own pages.
+if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+  export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+fi
 exec "$HERE/usr/bin/moley-ui" "$@"

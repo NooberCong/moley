@@ -218,6 +218,9 @@ func elevationHint(err error) error {
 // InstallService's allow list.
 func CurrentUser() (string, error) { return currentUserSID() }
 
-// InstallerUserDataDir is the per-user state of whoever is installing
-// the service (an elevated process keeps the user's profile).
-func InstallerUserDataDir() (string, error) { return UserDataDir() }
+// InstallerUserState is the per-user state of whoever is installing the
+// service, and its sealer (an elevated process keeps the user's profile).
+func InstallerUserState() (string, Sealer, error) {
+	dir, err := UserDataDir()
+	return dir, Sealer{}, err
+}

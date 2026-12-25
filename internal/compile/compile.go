@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,6 +38,17 @@ const TUNName = "moley"
 // disconnecting never changes Options and never rebuilds. (Not a valid
 // exit id, so it can't clash with one.)
 const DefaultOutbound = "moley:default"
+
+// tunStack is what handles the adapter's TCP: "mixed" leaves it to the kernel,
+// "gvisor" to the core. The kernel's way makes every connection an incoming one
+// on this machine. On Linux a firewall that drops those (ufw, firewalld) then
+// blocks everything, and nothing can overrule it from outside its own rules.
+func tunStack() string {
+	if runtime.GOOS == "linux" {
+		return "gvisor"
+	}
+	return "mixed"
+}
 
 // LANRuleID names the rule that keeps private addresses (printers, the
 // router, DHCP) off the default exit; any earlier rule can still claim them.
@@ -268,7 +280,7 @@ func (c *compiler) run() (*Output, error) {
 		inbounds = append(inbounds, obj{
 			"type": "tun", "tag": InboundTUN, "interface_name": TUNName,
 			"address": list{"172.23.251.1/30", "fdfe:6d6f:6c65::1/126"},
-			"mtu":     9000, "auto_route": true, "strict_route": true, "stack": "mixed",
+			"mtu":     9000, "auto_route": true, "strict_route": true, "stack": tunStack(),
 		})
 		route["auto_detect_interface"] = true
 	}

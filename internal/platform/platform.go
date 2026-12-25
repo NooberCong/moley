@@ -25,9 +25,6 @@ func SetSystem(allow []string) { system, allowed = true, allow }
 // System reports whether this process runs as the service.
 func System() bool { return system }
 
-// NewSealer returns the sealer for this process's state.
-func NewSealer() Sealer { return Sealer{Machine: system} }
-
 // Caller identifies the process on the other end of a control connection,
 // for the audit log. Parent is the process that started it (e.g. the
 // shell or agent that ran the CLI).

@@ -63,8 +63,16 @@ The installer sets up the background service (for routing every app and the kill
 
 | Package | What you get |
 |---|---|
-| `.deb` / `.rpm` | The `moley` systemd service, the tray app and the CLI. Whoever installs with `sudo` joins the `moley` group that may control it. |
+| `.deb` / `.rpm` | The `moley` systemd service, the tray app and the CLI. Whoever installs with `sudo` joins the `moley` group, whose members may control it, start it and stop it. |
 | AppImage | The tray app with a per-user engine: browser and command routing, no root. Routing every app needs a package. |
+
+The tray app needs GTK 4.10: Ubuntu 24.04, Debian 13, Fedora 38 or later.
+
+On a server or any machine without a desktop, install the package without the tray app's libraries and use the [command line](#command-line):
+
+```sh
+sudo apt install --no-install-recommends ./moley_<version>_amd64.deb
+```
 
 ### The browser extension
 
@@ -119,7 +127,7 @@ Sites that go direct are looked up over encrypted DNS (DNS over HTTPS, `https://
 | **On** | While Moley runs, nothing can leave outside it. |
 | **Always** | Also while Moley is stopped, and from the moment the computer starts. |
 
-Your local network stays reachable in every setting. Built on the Windows Filtering Platform and nftables on Linux.
+Your local network stays reachable in every setting. On Linux it also covers the containers and virtual machines the computer runs. Built on the Windows Filtering Platform and nftables on Linux.
 
 ## The app
 
@@ -166,7 +174,7 @@ Built for automation:
 ## Privacy and security
 
 - **Nothing phones home.** No accounts, no telemetry, no analytics. On its own, Moley only checks for updates, tests your connections (latency and public address, shown on Home), and downloads the shared site lists your rules name, if any.
-- **Secrets are sealed at rest** with the operating system's own protection (DPAPI on Windows), and they're redacted in exports unless you ask.
+- **Secrets are sealed at rest** (with DPAPI on Windows, and on Linux with a key kept apart from the config), and they're redacted in exports unless you ask.
 - **Local-only control.** The app, the extension and the CLI talk to the engine over a named pipe or Unix socket that web pages and other users can't reach. Every change is recorded with who made it.
 - **Signed updates.** The app only installs updates signed with the release key.
 

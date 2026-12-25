@@ -30,6 +30,12 @@ contents:
     dst: /usr/lib/systemd/system/moley.service
   - src: dist/linux/units/moley-killswitch.service
     dst: /usr/lib/systemd/system/moley-killswitch.service
+  - src: internal/platform/polkit/moley.rules
+    dst: /usr/share/polkit-1/rules.d/moley.rules
+  - src: packaging/linux/apparmor
+    dst: /etc/apparmor.d/moley-ui
+    type: config
+    packager: deb
   - src: packaging/linux/moley.desktop
     dst: /usr/share/applications/moley.desktop
   - src: cmd/moley-ui/build/icon.png

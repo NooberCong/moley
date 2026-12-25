@@ -4,5 +4,5 @@ package platform
 
 import "net"
 
-// peerPID is not implemented outside Linux yet (macOS: LOCAL_PEERPID).
-func peerPID(*net.UnixConn) int { return 0 }
+// peerCred is not implemented outside Linux yet (macOS: LOCAL_PEERCRED).
+func peerCred(*net.UnixConn) (pid, uid int, ok bool) { return 0, 0, false }

@@ -21,13 +21,17 @@ var (
 	unitService string
 	//go:embed systemd/moley-killswitch.service
 	unitKillSwitch string
+	//go:embed polkit/moley.rules
+	polkitRules string
 )
 
-// Units renders the systemd units for exe (packages ship them too).
-func Units(exe string) map[string]string {
+// systemFiles are what the service needs from systemd and polkit, by path,
+// for exe. Packages ship their own copies under /usr.
+func systemFiles(exe string) map[string]string {
 	return map[string]string{
-		"moley.service":            strings.ReplaceAll(unitService, "@EXE@", exe),
-		"moley-killswitch.service": strings.ReplaceAll(unitKillSwitch, "@EXE@", exe),
+		"/etc/systemd/system/moley.service":            strings.ReplaceAll(unitService, "@EXE@", exe),
+		"/etc/systemd/system/moley-killswitch.service": strings.ReplaceAll(unitKillSwitch, "@EXE@", exe),
+		"/etc/polkit-1/rules.d/moley.rules":            polkitRules,
 	}
 }
 
@@ -35,9 +39,9 @@ func Units(exe string) map[string]string {
 // and stops it with SIGTERM, which the caller already handles.
 func RunService(func(context.Context) error) (bool, error) { return false, nil }
 
-// InstallService sets up the system service: the moley user and group,
-// the units (unless a package installed them) and starts it. The users in
-// allow join the moley group, which may use the control socket.
+// InstallService sets up the system service: the moley user and group, its
+// key and system files (unless a package brought those). The users in allow
+// join the moley group, whose members may control the service.
 func InstallService(exe string, allow []string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("run it with sudo")
@@ -67,12 +71,18 @@ func InstallService(exe string, allow []string) error {
 	if err := os.MkdirAll(SystemDataDir(), 0o700); err != nil {
 		return err
 	}
-	if err := run("chown", "-R", "moley:moley", SystemDataDir()); err != nil {
+	if err := (Sealer{systemKeyFile}).ensureKey(); err != nil {
+		return err
+	}
+	if err := run("chown", "-R", "moley:moley", SystemDataDir(), filepath.Dir(systemKeyFile)); err != nil {
 		return err
 	}
 	if _, err := os.Stat("/usr/lib/systemd/system/moley.service"); err != nil {
-		for name, unit := range Units(exe) {
-			if err := os.WriteFile(filepath.Join("/etc/systemd/system", name), []byte(unit), 0o644); err != nil {
+		for path, content := range systemFiles(exe) {
+			if _, err := os.Stat(filepath.Dir(path)); err != nil {
+				continue // no polkit here
+			}
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 				return err
 			}
 		}
@@ -80,10 +90,7 @@ func InstallService(exe string, allow []string) error {
 	if err := run("systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	if err := run("systemctl", "enable", "moley-killswitch.service"); err != nil {
-		return err
-	}
-	return run("systemctl", "enable", "--now", "moley.service")
+	return run("systemctl", "enable", "moley-killswitch.service", "moley.service")
 }
 
 // UninstallService stops and removes the service and lifts a persistent
@@ -93,8 +100,8 @@ func UninstallService() error {
 		return errors.New("run it with sudo")
 	}
 	_ = run("systemctl", "disable", "--now", "moley.service", "moley-killswitch.service")
-	for name := range Units("") {
-		_ = removeIfExists(filepath.Join("/etc/systemd/system", name))
+	for path := range systemFiles("") {
+		_ = removeIfExists(path)
 	}
 	_ = run("systemctl", "daemon-reload")
 	return SetKillSwitch("off", "")
@@ -110,8 +117,10 @@ func ServiceInstalled() bool {
 	return false
 }
 
-// StartService asks systemd to start the service.
-func StartService() error { return run("systemctl", "start", "moley.service") }
+// StartService starts the service, or starts it over: one that is still
+// stopping (`moley stop` returns at once) counts as running to systemd, and one
+// that was just upgraded has to run its new version.
+func StartService() error { return run("systemctl", "restart", "moley.service") }
 
 // CurrentUser names the user who ran this through sudo or pkexec (the
 // tray app), for InstallService's allow list.
@@ -129,17 +138,20 @@ func CurrentUser() (string, error) {
 	return "", errors.New("can't tell who to admit: run it with sudo from your own account")
 }
 
-// InstallerUserDataDir is the per-user state of whoever ran sudo.
-func InstallerUserDataDir() (string, error) {
+// InstallerUserState is the per-user state of whoever ran sudo, and its
+// sealer.
+func InstallerUserState() (string, Sealer, error) {
 	name, err := CurrentUser()
 	if err != nil {
-		return UserDataDir()
+		dir, err := UserDataDir()
+		return dir, Sealer{userKeyFile()}, err
 	}
 	u, err := user.Lookup(name)
 	if err != nil {
-		return "", err
+		return "", Sealer{}, err
 	}
-	return filepath.Join(u.HomeDir, ".config", "moley"), nil
+	return filepath.Join(u.HomeDir, ".config", "moley"),
+		Sealer{filepath.Join(u.HomeDir, ".local", "share", "moley", "seal.key")}, nil
 }
 
 func run(name string, args ...string) error {

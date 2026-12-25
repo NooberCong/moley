@@ -47,6 +47,10 @@ func Listen() (net.Listener, error) {
 	})
 }
 
+// Admitted reports whether the client on c may control this daemon. The
+// pipe's own permissions already keep everyone else out.
+func Admitted(net.Conn) bool { return true }
+
 // Dial connects to the daemon and checks the pipe's server runs as this
 // user (or SYSTEM): another user who grabbed the name first must not
 // receive profiles or secrets.

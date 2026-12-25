@@ -16,8 +16,10 @@ import (
 	"time"
 )
 
-// SystemSocket is the service's control socket; members of the moley
-// group may use it.
+// systemGroup is the group whose members may control the service.
+const systemGroup = "moley"
+
+// SystemSocket is the service's control socket (see Admitted).
 const SystemSocket = "/run/moley/moley.sock"
 
 // PipePath is the control socket: the service's when it runs, else the
@@ -40,8 +42,8 @@ func UserPipePath() string {
 	return filepath.Join(os.TempDir(), "moley-"+strconv.Itoa(os.Getuid()), "moley.sock")
 }
 
-// Listen opens the control socket, usable only by the current user (the
-// service's: also by its group, moley).
+// Listen opens the control socket. Only the current user can reach a
+// per-user daemon's; anyone can reach the service's, and Admitted decides.
 func Listen() (net.Listener, error) {
 	path := PipePath()
 	if c, err := net.Dial("unix", path); err == nil {
@@ -50,7 +52,7 @@ func Listen() (net.Listener, error) {
 	}
 	dirMode, mask := os.FileMode(0o700), 0o077
 	if system {
-		dirMode, mask = 0o750, 0o007
+		dirMode, mask = 0o755, 0
 	}
 	if err := os.MkdirAll(filepath.Dir(path), dirMode); err != nil {
 		return nil, err
@@ -61,11 +63,38 @@ func Listen() (net.Listener, error) {
 	_ = os.Remove(path)
 	old := syscall.Umask(mask)
 	defer syscall.Umask(old)
-	ln, err := net.Listen("unix", path)
-	if err == nil && system {
-		err = os.Chmod(path, 0o660)
+	return net.Listen("unix", path)
+}
+
+// Admitted reports whether the client on c may control this daemon: for the
+// service, root and members of the moley group. The group is looked up now,
+// so joining it counts at once. The socket's file permissions would go by the
+// groups a program got when its user signed in.
+func Admitted(c net.Conn) bool {
+	if !system {
+		return true
 	}
-	return ln, err
+	uc, ok := c.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	_, uid, ok := peerCred(uc)
+	if !ok {
+		return false
+	}
+	if uid == 0 || uid == os.Getuid() {
+		return true
+	}
+	u, err := user.LookupId(strconv.Itoa(uid))
+	if err != nil {
+		return false
+	}
+	groups, err := u.GroupIds()
+	if err != nil {
+		return false
+	}
+	g, err := user.LookupGroup(systemGroup)
+	return err == nil && slices.Contains(groups, g.Gid)
 }
 
 // Dial connects to the daemon's socket after checking who owns it: this
@@ -104,8 +133,8 @@ func Peer(c net.Conn) Caller {
 	if !ok {
 		return Caller{}
 	}
-	pid := peerPID(uc)
-	if pid <= 0 {
+	pid, _, ok := peerCred(uc)
+	if !ok {
 		return Caller{}
 	}
 	cl := Caller{PID: pid, Exe: procName(pid)}
@@ -163,7 +192,8 @@ func PrepareDataDir(dir string) error { return os.MkdirAll(dir, 0o700) }
 // ServerPID is the process serving a control connection.
 func ServerPID(c net.Conn) int {
 	if uc, ok := c.(*net.UnixConn); ok {
-		return peerPID(uc)
+		pid, _, _ := peerCred(uc)
+		return pid
 	}
 	return 0
 }
